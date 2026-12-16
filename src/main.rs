@@ -2,6 +2,7 @@
 //! frontend embarqué), ou exécute une sous-commande d'administration.
 
 mod reset_password;
+mod update;
 
 use std::io::IsTerminal;
 use std::process::ExitCode;
@@ -25,6 +26,8 @@ const USAGE: &str = "silo - interface d'administration du NAS
 Usage :
   silo                              démarre le serveur HTTP
   silo reset-password <utilisateur> réinitialise le mot de passe d'un compte
+  silo update [vX.Y.Z]              installe la dernière release (ou celle indiquée)
+  silo --version                    affiche la version
 
 La configuration est lue depuis les variables d'environnement (voir README).
 ";
@@ -63,6 +66,11 @@ fn main() -> ExitCode {
 fn run_subcommand(name: &str, args: &[String]) -> anyhow::Result<()> {
     match name {
         "reset-password" => reset_password::run(args),
+        "update" => update::run(args),
+        "-V" | "--version" | "version" => {
+            println!("{}", version_line());
+            Ok(())
+        }
         "-h" | "--help" | "help" => {
             eprint!("{USAGE}");
             Ok(())
@@ -72,6 +80,12 @@ fn run_subcommand(name: &str, args: &[String]) -> anyhow::Result<()> {
             bail!("sous-commande inconnue : {name:?}")
         }
     }
+}
+
+/// Ligne affichée par `silo --version`. Le script d'installation l'affiche
+/// après une bascule : la version vient de `Cargo.toml`, source unique.
+fn version_line() -> String {
+    format!("silo {}", env!("CARGO_PKG_VERSION"))
 }
 
 async fn run() -> anyhow::Result<()> {
@@ -177,5 +191,20 @@ mod tests {
     fn test_run_subcommand_inconnue_retourne_erreur() {
         assert!(run_subcommand("inconnue", &[]).is_err());
         assert!(run_subcommand("--help", &[]).is_ok());
+    }
+
+    #[test]
+    fn test_run_subcommand_version_reussit() {
+        assert!(run_subcommand("--version", &[]).is_ok());
+        assert!(run_subcommand("-V", &[]).is_ok());
+    }
+
+    #[test]
+    fn test_version_line_format_silo_x_y_z() {
+        let line = version_line();
+        let version = line.strip_prefix("silo ").expect("préfixe « silo »");
+        let parts: Vec<&str> = version.split('.').collect();
+        assert_eq!(parts.len(), 3, "{line}");
+        assert!(parts.iter().all(|p| p.parse::<u64>().is_ok()), "{line}");
     }
 }

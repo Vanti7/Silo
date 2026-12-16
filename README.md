@@ -44,7 +44,7 @@ scripts/deploy.sh   mise à jour d'une instance (par SSH ou sur place)
 scripts/install.sh  installation et mise à jour depuis une release GitHub
 scripts/build-release.sh  fichiers d'une release (binaires amd64/arm64...)
 scripts/lib/        bascule sur l'hôte cible, fraîcheur du frontend, tests
-.github/workflows/  publication des releases (GitHub Actions)
+.github/            CI et publication des releases (GitHub Actions)
 ```
 
 ## Prérequis
@@ -327,6 +327,30 @@ et redirigent les chemins d'installation vers un dossier temporaire : ils
 s'exécutent donc sans systemd ni privilèges, y compris sur la machine de
 développement.
 
+## Intégration continue
+
+Chaque pull request, et chaque commit arrivant sur `dev` ou `main`, passe
+par `.github/workflows/ci.yml`. Le workflow comprend quatre jobs en
+parallèle :
+
+| Job        | Vérifie                                                          |
+|------------|------------------------------------------------------------------|
+| `rust`     | `cargo fmt`, `clippy` et les tests, avec Rust 1.85.1 (Debian 13) |
+| `scripts`  | shellcheck, tests des scripts, yamllint et actionlint            |
+| `frontend` | `npm run lint`, `npm run build`, et `web/dist/` identique au build |
+| `build`    | binaires linux amd64 et arm64 de la release                      |
+
+Le job `validation` résume les quatre : la protection de `dev` et de
+`main` l'exige avant toute fusion, et interdit d'y pousser directement.
+
+Le build du frontend étant reproductible, une PR qui modifie
+`web/frontend/` sans régénérer `web/dist/` (ou l'inverse) est refusée. Pour
+le régénérer :
+
+```sh
+cd web/frontend && npm ci && npm run build
+```
+
 ## Version
 
 La version de silo est celle déclarée dans `Cargo.toml` (source unique) ;
@@ -347,14 +371,13 @@ git tag -a vX.Y.Z -m "silo X.Y.Z" origin/main
 git push origin vX.Y.Z
 ```
 
-Le workflow lance les tests, compile les binaires linux amd64 et arm64
-(glibc ≥ 2.31, avec Rust 1.85.1, la version de Debian 13), puis publie la
-release : binaires, script d'installation et fichiers qu'il télécharge,
-`SHA256SUMS`, et la section de la version dans le CHANGELOG comme notes.
-Il refuse un tag qui ne correspond pas à `Cargo.toml`, une version sans
-entrée de changelog, ou un `web/dist/` en retard sur les sources du
-frontend. Sur chaque PR vers `dev` ou `main`, il tourne à blanc, sans
-rien publier.
+Le workflow repasse toute la CI sur le commit tagué, compile les binaires
+linux amd64 et arm64 (glibc ≥ 2.31, avec Rust 1.85.1, la version de
+Debian 13), puis publie la release : binaires, script d'installation et
+fichiers qu'il télécharge, `SHA256SUMS`, et la section de la version dans
+le CHANGELOG comme notes. Il refuse un tag qui ne correspond pas à
+`Cargo.toml`, une version sans entrée de changelog, ou un `web/dist/` en
+retard sur les sources du frontend.
 
 `scripts/build-release.sh dist` produit les mêmes fichiers en local
 (cargo-zigbuild et zig requis, par exemple dans un conteneur).

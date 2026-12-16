@@ -7,6 +7,8 @@ et ce projet adhère au [Semantic Versioning](https://semver.org/lang/fr/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-16
+
 ### Changed
 
 - Backend réécrit en Rust (voir `docs/adr/0001-backend-rust.md`). L'API,
@@ -29,6 +31,7 @@ et ce projet adhère au [Semantic Versioning](https://semver.org/lang/fr/).
   npm est absent, le build s'interrompt au lieu d'embarquer
   silencieusement une interface périmée (`--backend-only` pour passer
   outre délibérément).
+
 ### Fixed
 
 - Les scripts de `scripts/` sont désormais versionnés avec le bit

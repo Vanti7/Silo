@@ -52,8 +52,8 @@ la dernière release avec curl et l'exécute. Deux autres options ont été
   version publiée s'installe en quelques secondes.
 - Publier une version se résume au commit de version puis au tag. Le
   workflow refuse un tag qui ne correspond pas à `Cargo.toml`, une version
-  sans entrée de changelog ou un frontend versionné périmé, et tourne à
-  blanc sur chaque PR vers `dev` ou `main`.
+  sans entrée de changelog ou un frontend versionné périmé, et ne publie
+  qu'après le passage complet de la CI (ADR 0003) sur le commit tagué.
 - Le dépôt dépend de GitHub pour la distribution. `SILO_RELEASES_URL`
   permet de pointer vers un miroir qui reproduit la même arborescence.
 - `SHA256SUMS` provient de la même release que les binaires : il détecte

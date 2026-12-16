@@ -24,7 +24,8 @@ build) tournant en service systemd sur l'hôte.
   évasion (`../..`, liens symboliques) au niveau du système d'exploitation.
 
 ```
-src/main.rs         point d'entrée, sous-commande reset-password
+src/main.rs         point d'entrée, sous-commandes reset-password et --version
+src/update.rs       sous-commande update (délègue à scripts/install.sh)
 src/serve.rs        boucle HTTP (délai d'en-têtes, arrêt propre)
 src/api/            handlers HTTP + routage
 src/auth/           sessions, hashage des mots de passe, middlewares
@@ -40,7 +41,10 @@ deploy/             unité systemd, exemple de fichier d'environnement
 docs/adr/           décisions d'architecture
 scripts/build.sh    build complet (frontend + backend)
 scripts/deploy.sh   mise à jour d'une instance (par SSH ou sur place)
+scripts/install.sh  installation et mise à jour depuis une release GitHub
+scripts/build-release.sh  fichiers d'une release (binaires amd64/arm64...)
 scripts/lib/        bascule sur l'hôte cible, fraîcheur du frontend, tests
+.github/            CI et publication des releases (GitHub Actions)
 ```
 
 ## Prérequis
@@ -51,6 +55,8 @@ système.
 
 - **Pour exécuter (NAS)** : `btrfs-progs`, `findmnt` (util-linux), Docker
   — uniquement ce dont silo a besoin pour piloter le système
+- **Pour installer depuis une release** : `curl`, et un NAS amd64 ou
+  arm64 dont la glibc est ≥ 2.31 (Debian 11 et plus récentes)
 - **Pour compiler** : Rust ≥ 1.85 (`cargo`) et un compilateur C, SQLite
   étant compilé avec silo. Sur Debian 13 : `apt install cargo
   build-essential`. Node.js ≥ 20 / npm n'est nécessaire que pour
@@ -108,6 +114,34 @@ NAS (voir « Depuis le NAS lui-même »).
 
 ## Déploiement (Debian, service systemd)
 
+### Installation en une commande
+
+Sur le NAS, avec les droits root :
+
+```sh
+curl -fsSL https://github.com/Vanti7/Silo/releases/latest/download/install.sh | sudo bash
+```
+
+Le script télécharge le binaire de la dernière release pour
+l'architecture du NAS (amd64 ou arm64) et vérifie sa somme SHA-256. Il
+crée ensuite `/etc/silo/silo.env` depuis l'exemple, installe l'unité
+systemd, puis démarre et active le service. Docker doit être installé, le
+service en dépend.
+
+Si une racine de partage de la configuration n'existe pas sur le NAS
+(`/mnt/pool` dans l'exemple), le script s'arrête avant de démarrer silo,
+qui refuserait de démarrer : adapter `SILO_SHARE_ROOTS` dans
+`/etc/silo/silo.env`, puis relancer la même commande. La configuration
+est conservée.
+
+Pour installer une version précise :
+
+```sh
+curl -fsSL https://github.com/Vanti7/Silo/releases/latest/download/install.sh | sudo bash -s -- --version v0.2.0
+```
+
+### Installation manuelle (binaire compilé soi-même)
+
 Depuis la machine de build, copier le binaire vers le NAS :
 
 ```sh
@@ -145,8 +179,33 @@ administrateur (aucun identifiant par défaut n'est fourni).
 
 ## Mise à jour
 
-Une fois la première installation faite, les versions suivantes se
-déploient en une commande depuis la machine de build :
+Sur le NAS :
+
+```sh
+sudo silo update            # dernière release
+sudo silo update v0.2.0     # version précise, y compris pour revenir en arrière
+```
+
+`silo update` exécute le script d'installation de la dernière release :
+téléchargement et vérification du binaire, sauvegarde de la version en
+place dans `/usr/local/bin/silo.precedent`, bascule, redémarrage et
+vérification que le service répond. **Si le service ne repart pas, la
+version précédente est restaurée automatiquement.** Si la version
+installée est déjà la bonne, rien n'est fait.
+
+La commande d'installation en une ligne fait exactement la même chose :
+c'est elle qu'il faut utiliser pour mettre à jour un silo 0.2.0, qui ne
+connaît pas encore `silo update`. `/etc/silo/silo.env` n'est jamais
+modifié, ni l'unité systemd sauf demande explicite :
+
+```sh
+curl -fsSL https://github.com/Vanti7/Silo/releases/latest/download/install.sh | sudo bash -s -- --with-unit
+```
+
+### Depuis une machine de build
+
+Une version compilée soi-même se déploie en une commande depuis la
+machine de build :
 
 ```sh
 scripts/deploy.sh root@nas.local
@@ -244,6 +303,7 @@ sont révoquées.
 | `SILO_COOKIE_SECURE`       | `true`                | Attribut `Secure` du cookie (mettre à `false` pour un accès HTTP direct sans reverse proxy) |
 | `SILO_SESSION_TTL_HOURS`   | `168`                  | Durée de vie d'une session (heures)                        |
 | `SILO_DOCKER_HOST`         | *(vide = `DOCKER_HOST`, sinon socket local)* | Hôte du daemon Docker (`unix://…`, `tcp://…`) |
+| `SILO_RELEASES_URL`        | `https://github.com/Vanti7/Silo/releases` | Releases utilisées par `install.sh` et `silo update` (miroir, fork) ; ignorée par le service |
 
 ## Tests
 
@@ -253,6 +313,8 @@ cargo clippy --all-targets -- -D warnings  # lint
 cargo fmt --check                          # formatage
 bash scripts/lib/apply-update_test.sh      # bascule et retour arrière
 bash scripts/lib/frontend-status_test.sh   # fraîcheur du frontend versionné
+bash scripts/install_test.sh               # installation depuis une release
+bash scripts/lib/notes-release_test.sh     # notes de release tirées du CHANGELOG
 ```
 
 Les tests du backend n'ont besoin ni de Docker, ni de btrfs, ni de
@@ -265,9 +327,60 @@ et redirigent les chemins d'installation vers un dossier temporaire : ils
 s'exécutent donc sans systemd ni privilèges, y compris sur la machine de
 développement.
 
+## Intégration continue
+
+Chaque pull request, et chaque commit arrivant sur `dev` ou `main`, passe
+par `.github/workflows/ci.yml`. Le workflow comprend quatre jobs en
+parallèle :
+
+| Job        | Vérifie                                                          |
+|------------|------------------------------------------------------------------|
+| `rust`     | `cargo fmt`, `clippy` et les tests, avec Rust 1.85.1 (Debian 13) |
+| `scripts`  | shellcheck, tests des scripts, yamllint et actionlint            |
+| `frontend` | `npm run lint`, `npm run build`, et `web/dist/` identique au build |
+| `build`    | binaires linux amd64 et arm64 de la release                      |
+
+Le job `validation` résume les quatre : la protection de `dev` et de
+`main` l'exige avant toute fusion, et interdit d'y pousser directement.
+
+Le build du frontend étant reproductible, une PR qui modifie
+`web/frontend/` sans régénérer `web/dist/` (ou l'inverse) est refusée. Pour
+le régénérer :
+
+```sh
+cd web/frontend && npm ci && npm run build
+```
+
 ## Version
 
-La version de silo est celle déclarée dans `Cargo.toml` (source unique).
+La version de silo est celle déclarée dans `Cargo.toml` (source unique) ;
+`silo --version` l'affiche.
+
+## Publier une version
+
+Les releases sont compilées et publiées par GitHub Actions
+(`.github/workflows/release.yml`) :
+
+1. commit de version sur `dev` : `version` de `Cargo.toml` (et
+   `Cargo.lock`), section `## [X.Y.Z] - AAAA-MM-JJ` du CHANGELOG ;
+2. PR `dev` → `main`, fusionnée ;
+3. tag annoté sur le commit de merge de `main`, poussé :
+
+```sh
+git tag -a vX.Y.Z -m "silo X.Y.Z" origin/main
+git push origin vX.Y.Z
+```
+
+Le workflow repasse toute la CI sur le commit tagué, compile les binaires
+linux amd64 et arm64 (glibc ≥ 2.31, avec Rust 1.85.1, la version de
+Debian 13), puis publie la release : binaires, script d'installation et
+fichiers qu'il télécharge, `SHA256SUMS`, et la section de la version dans
+le CHANGELOG comme notes. Il refuse un tag qui ne correspond pas à
+`Cargo.toml`, une version sans entrée de changelog, ou un `web/dist/` en
+retard sur les sources du frontend.
+
+`scripts/build-release.sh dist` produit les mêmes fichiers en local
+(cargo-zigbuild et zig requis, par exemple dans un conteneur).
 
 ## Sécurité
 

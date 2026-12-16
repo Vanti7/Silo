@@ -1,0 +1,127 @@
+---
+# Valide chaque pull request et chaque commit arrivant sur dev ou main.
+# Le job « validation » résume tous les autres : c'est le check exigé par
+# la protection des branches avant toute fusion. release.yml appelle aussi
+# ce workflow avant de publier une version.
+#
+# Dépôt public : une PR venue d'un fork s'exécute avec un jeton en lecture
+# seule et sans secret (déclencheur pull_request, jamais
+# pull_request_target), et les actions et images tierces sont épinglées
+# par leur empreinte.
+name: ci
+
+"on":
+  pull_request:
+  push:
+    branches:
+      - dev
+      - main
+  workflow_call:
+
+permissions:
+  contents: read
+
+# Un nouveau push sur une PR annule la validation devenue obsolète.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/outils-build
+        with:
+          compilation-croisee: "false"
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
+  scripts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: shellcheck scripts/*.sh scripts/lib/*.sh
+      - run: bash scripts/lib/apply-update_test.sh
+      - run: bash scripts/lib/frontend-status_test.sh
+      - run: bash scripts/lib/notes-release_test.sh
+      - run: bash scripts/install_test.sh
+      # actions/setup-python v7.1.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13"
+      - name: yamllint
+        run: |
+          pip install --quiet yamllint==1.37.1
+          yamllint .github
+      # actionlint 1.7.12, image épinglée par son digest.
+      - name: actionlint
+        run: |
+          image=rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+          docker run --rm -v "$PWD:/repo" -w /repo "$image" -no-color
+
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web/frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      # actions/setup-node v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm run build
+      # Le build est reproductible : web/dist/, embarqué tel quel dans le
+      # binaire, doit être exactement celui que produisent les sources.
+      - name: web/dist/ correspond aux sources
+        run: |
+          if [ -n "$(git status --porcelain -- ../dist)" ]; then
+            git status --short -- ../dist
+            echo "::error::web/dist/ ne correspond pas aux sources :" \
+              "lancer npm run build dans web/frontend et commiter web/dist/."
+            exit 1
+          fi
+
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # Historique complet : build-release.sh vérifie la fraîcheur de
+      # web/dist/ d'après les dates des commits.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/outils-build
+      - run: bash scripts/build-release.sh dist
+
+  validation:
+    if: always()
+    needs: [rust, scripts, frontend, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Tous les jobs ont réussi
+        env:
+          RESULTATS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "résultats : $RESULTATS"
+          for resultat in $RESULTATS; do
+            [ "$resultat" = "success" ] || exit 1
+          done

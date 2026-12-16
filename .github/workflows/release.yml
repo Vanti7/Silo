@@ -1,0 +1,46 @@
+---
+# Publie une release GitHub à chaque tag vX.Y.Z, une fois ci.yml passé
+# en entier sur le commit tagué : binaires linux amd64 et arm64, script
+# d'installation et fichiers qu'il télécharge, sommes de contrôle, notes
+# tirées de CHANGELOG.md (scripts/build-release.sh).
+name: release
+
+"on":
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: read
+
+jobs:
+  verification:
+    uses: ./.github/workflows/ci.yml
+
+  publication:
+    needs: verification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      # actions/checkout v7.0.1. Historique complet : build-release.sh
+      # vérifie la fraîcheur de web/dist/ d'après les dates des commits.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: ./.github/actions/outils-build
+
+      - name: Build de la release
+        run: bash scripts/build-release.sh dist "$GITHUB_REF_NAME"
+
+      - name: Publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/assets/* \
+            --verify-tag \
+            --title "silo ${GITHUB_REF_NAME#v}" \
+            --notes-file dist/notes.md

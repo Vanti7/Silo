@@ -7,6 +7,26 @@ et ce projet adhère au [Semantic Versioning](https://semver.org/lang/fr/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-16
+
+### Added
+
+- Installation en une commande sur le NAS, sans outil de build :
+  `curl -fsSL https://github.com/Vanti7/Silo/releases/latest/download/install.sh | sudo bash`.
+  Le binaire de la release est vérifié par sa somme SHA-256. La première
+  exécution crée la configuration et l'unité systemd, puis active le
+  service ; elle s'arrête avant de démarrer silo si une racine de partage
+  configurée n'existe pas. Relancée, la même commande met à jour.
+- `sudo silo update [vX.Y.Z]` : met à jour silo vers la dernière release,
+  ou vers la version indiquée, retour en arrière compris. La version en
+  place est sauvegardée et restaurée automatiquement si le service ne
+  repart pas ; rien n'est fait si elle est déjà la bonne.
+- `silo --version` affiche la version installée.
+- Chaque version publiée dispose d'une release GitHub, compilée et
+  publiée automatiquement à partir du tag : binaires linux amd64 et arm64,
+  compatibles avec toute glibc ≥ 2.31 (Debian 11 et plus récentes), sommes
+  de contrôle et notes tirées de ce changelog.
+
 ## [0.2.0] - 2026-12-16
 
 ### Changed

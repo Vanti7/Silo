@@ -1,0 +1,37 @@
+---
+# Outils de compilation de silo, aux versions épinglées en un seul endroit
+# pour ci.yml et release.yml.
+name: outils-build
+description: >-
+  Toolchain Rust 1.85.1 et, pour la compilation croisée, zig et
+  cargo-zigbuild.
+
+inputs:
+  compilation-croisee:
+    description: installer zig et cargo-zigbuild (binaires amd64 et arm64)
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    # 1.85.1 est la version de Debian 13 : la CI garantit que le NAS peut
+    # toujours compiler silo lui-même.
+    - name: Toolchain Rust
+      shell: bash
+      run: |
+        rustup toolchain install 1.85.1 --profile minimal \
+          --component clippy,rustfmt --target aarch64-unknown-linux-gnu
+        rustup default 1.85.1
+
+    # zig et cargo-zigbuild sont distribués par PyPI. setup-python v7.1.0,
+    # épinglée par son commit, fournit un Python où pip installe librement
+    # (le Python du système refuse, PEP 668).
+    - if: inputs.compilation-croisee == 'true'
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: "3.13"
+
+    - if: inputs.compilation-croisee == 'true'
+      name: zig et cargo-zigbuild
+      shell: bash
+      run: pip install --quiet ziglang==0.17.0.post0 cargo-zigbuild==0.23.4

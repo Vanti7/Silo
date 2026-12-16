@@ -67,8 +67,7 @@ adresse_sante() {
 # Le service peut mettre un instant à écouter : on lui laisse 15 s. Sans
 # curl sur l'hôte, on se contente de l'état systemd.
 verifier_service() {
-  local i
-  for i in $(seq 1 15); do
+  for _ in $(seq 1 15); do
     if systemctl is-active --quiet "$service"; then
       if ! command -v curl >/dev/null 2>&1; then
         return 0
